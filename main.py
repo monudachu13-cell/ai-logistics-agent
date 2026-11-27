@@ -30,34 +30,62 @@ def get_weather_advisory(weathercode: int | None, condition: str) -> str:
     return "Weather advisory: Favorable weather conditions for delivery."
 
 
-def format_fallback_summary(origin: str, destination: str, weight_kg: float) -> str:
-    data = calculate_shipment_estimate(origin, destination, weight_kg)
+def get_fragile_advisory(is_fragile: bool) -> str:
+    if is_fragile:
+        return (
+            "Fragile handling: Item is fragile (breakable) — use multi-layer bubble wrap, "
+            "shock-absorbent cushioning, and clear 'FRAGILE' labels."
+        )
+    return "Fragile handling: Item is non-fragile — standard secure packaging is sufficient."
+
+
+def format_fallback_summary(
+    origin: str,
+    destination: str,
+    weight_kg: float,
+    is_fragile: bool = False,
+) -> str:
+    data = calculate_shipment_estimate(origin, destination, weight_kg, is_fragile=is_fragile)
     weather = data.get("destination_weather", {})
     code = weather.get("weathercode")
     condition = weather.get("condition") or describe_weather_code(code)
-    advisory = get_weather_advisory(code, condition)
+    weather_note = get_weather_advisory(code, condition)
+    fragile_note = get_fragile_advisory(is_fragile)
+
     return (
         f"[Fallback Summary - Gemini API unavailable or timed out]\n"
-        f"- Route: {data.get('origin')} to {data.get('destination')} ({data.get('distance_km')} km)\n"
-        f"- Weight: {data.get('weight_kg')} kg\n"
-        f"- Estimated Cost: ₹{data.get('estimated_cost_inr')}\n"
+        f"- Route: {data.get('origin')} to {data.get('destination')} "
+        f"({data.get('distance_km')} km, ~{data.get('duration_hours')} hrs driving)\n"
+        f"- Weight & Type: {data.get('weight_kg')} kg ({data.get('item_type')})\n"
+        f"- Estimated Cost: ₹{data.get('estimated_cost_inr')} "
+        f"(incl. ₹{data.get('fragile_fee_inr')} fragile fee)\n"
         f"- Destination Weather: {weather.get('temperature_c')}°C, "
         f"Wind {weather.get('windspeed_kmh')} km/h ({condition})\n"
-        f"- {advisory}"
+        f"- {weather_note}\n"
+        f"- {fragile_note}"
     )
 
 
 def ask_logistics_agent(
-    client: genai.Client, origin: str, destination: str, weight_kg: float, retries: int = 2
+    client: genai.Client,
+    origin: str,
+    destination: str,
+    weight_kg: float,
+    is_fragile: bool = False,
+    retries: int = 2,
 ) -> str:
+    item_label = "fragile (breakable)" if is_fragile else "non-fragile"
     user_prompt = (
-        f"I need to send a {weight_kg} kg package from {origin} to {destination}. "
-        f"What will it cost and how is the weather there?"
+        f"I need to send a {weight_kg} kg {item_label} package from {origin} to {destination}. "
+        f"Tell me the driving distance and estimated hours, estimated cost in INR, "
+        f"destination weather, and specific packaging/transit advice for a {item_label} item."
     )
     config = types.GenerateContentConfig(
         system_instruction=(
             "You are RouteCast AI, a helpful AI Logistics Assistant. Always call the provided "
-            "tools for distance, cost, and weather checks before answering."
+            "tools for distance, travel time, cost, and weather checks before answering. "
+            "Clearly state whether the item is fragile or non-fragile, mention estimated driving hours, "
+            "and give practical handling and weather advice."
         ),
         tools=[calculate_shipment_estimate, get_city_coordinates],
         http_options=types.HttpOptions(timeout=20.0),
@@ -77,7 +105,7 @@ def ask_logistics_agent(
                 print(f"[{model_name}] Request issue ({type(exc).__name__}): {exc}")
                 time.sleep(1.5 * attempt)
 
-    return format_fallback_summary(origin, destination, weight_kg)
+    return format_fallback_summary(origin, destination, weight_kg, is_fragile=is_fragile)
 
 
 def prompt_positive_weight(default: float = 8.5) -> float:
@@ -100,6 +128,10 @@ if __name__ == "__main__":
     origin_city = input("Origin city (default Chennai): ").strip() or "Chennai"
     dest_city = input("Destination city (default Coimbatore): ").strip() or "Coimbatore"
     package_weight = prompt_positive_weight(8.5)
+    fragile_input = input("Is the item fragile? (y/n, default n): ").strip().lower()
+    fragile_flag = fragile_input in {"y", "yes", "true", "1"}
 
-    print("\nChecking route, cost, and weather...\n")
-    print(f"Agent:\n{ask_logistics_agent(gemini_client, origin_city, dest_city, package_weight)}")
+    print("\nChecking route, travel time, cost, and weather...\n")
+    print(
+        f"Agent:\n{ask_logistics_agent(gemini_client, origin_city, dest_city, package_weight, is_fragile=fragile_flag)}"
+    )

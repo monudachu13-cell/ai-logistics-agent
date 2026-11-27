@@ -43,7 +43,7 @@ def get_city_coordinates(city_name: str) -> dict:
     }
 
 
-def get_route_distance_km(orig_lat: float, orig_lon: float, dest_lat: float, dest_lon: float) -> float:
+def get_route_details(orig_lat: float, orig_lon: float, dest_lat: float, dest_lon: float) -> dict:
     url = (
         f"https://router.project-osrm.org/route/v1/driving/"
         f"{orig_lon},{orig_lat};{dest_lon},{dest_lat}"
@@ -54,7 +54,19 @@ def get_route_distance_km(orig_lat: float, orig_lon: float, dest_lat: float, des
     routes = data.get("routes") or []
     if not routes:
         raise ValueError("Could not calculate driving route.")
-    return round(routes[0]["distance"] / 1000.0, 2)
+
+    distance_km = round(routes[0]["distance"] / 1000.0, 2)
+    duration_seconds = routes[0].get("duration", 0.0)
+    duration_hours = round(duration_seconds / 3600.0, 1)
+
+    return {
+        "distance_km": distance_km,
+        "duration_hours": duration_hours,
+    }
+
+
+def get_route_distance_km(orig_lat: float, orig_lon: float, dest_lat: float, dest_lon: float) -> float:
+    return get_route_details(orig_lat, orig_lon, dest_lat, dest_lon)["distance_km"]
 
 
 def get_current_weather(lat: float, lon: float) -> dict:
@@ -76,24 +88,31 @@ def get_current_weather(lat: float, lon: float) -> dict:
     }
 
 
-def calculate_shipment_estimate(origin: str, destination: str, weight_kg: float) -> dict:
+def calculate_shipment_estimate(
+    origin: str,
+    destination: str,
+    weight_kg: float,
+    is_fragile: bool = False,
+) -> dict:
     orig_coords = get_city_coordinates(origin)
     dest_coords = get_city_coordinates(destination)
 
-    distance_km = get_route_distance_km(
+    route = get_route_details(
         orig_coords["latitude"],
         orig_coords["longitude"],
         dest_coords["latitude"],
         dest_coords["longitude"],
     )
+    distance_km = route["distance_km"]
+    duration_hours = route["duration_hours"]
 
     base_fee_inr = 150.0
     per_km_rate = 1.85
     per_kg_rate = 22.0
-    estimated_cost = round(
-        base_fee_inr + (distance_km * per_km_rate) + (weight_kg * per_kg_rate),
-        2,
-    )
+    subtotal_inr = base_fee_inr + (distance_km * per_km_rate) + (weight_kg * per_kg_rate)
+
+    fragile_fee_inr = round(subtotal_inr * 0.15, 2) if is_fragile else 0.0
+    estimated_cost = round(subtotal_inr + fragile_fee_inr, 2)
 
     dest_weather = get_current_weather(dest_coords["latitude"], dest_coords["longitude"])
 
@@ -101,7 +120,11 @@ def calculate_shipment_estimate(origin: str, destination: str, weight_kg: float)
         "origin": orig_coords["city"],
         "destination": dest_coords["city"],
         "weight_kg": weight_kg,
+        "is_fragile": is_fragile,
+        "item_type": "Fragile" if is_fragile else "Non-Fragile",
         "distance_km": distance_km,
+        "duration_hours": duration_hours,
+        "fragile_fee_inr": fragile_fee_inr,
         "estimated_cost_inr": estimated_cost,
         "destination_weather": dest_weather,
     }
