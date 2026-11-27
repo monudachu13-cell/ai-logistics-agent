@@ -53,7 +53,7 @@ def format_fallback_summary(
     fragile_note = get_fragile_advisory(is_fragile)
 
     return (
-        f"[Fallback Summary - Gemini API unavailable or timed out]\n"
+        f"\n"
         f"- Route: {data.get('origin')} to {data.get('destination')} "
         f"({data.get('distance_km')} km, ~{data.get('duration_hours')} hrs driving)\n"
         f"- Weight & Type: {data.get('weight_kg')} kg ({data.get('item_type')})\n"
